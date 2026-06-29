@@ -1,0 +1,136 @@
+import Invoice from '../models/Invoice.js'
+import { sendMail } from '../config/nodemailer.js'
+
+// @POST /api/invoices/:id/send
+export const sendInvoiceEmail = async (req, res) => {
+  try {
+    const invoice = await Invoice.findOne({
+      _id: req.params.id,
+      userId: req.user._id,
+    })
+
+    if (!invoice) {
+      return res.status(404).json({ message: 'Invoice not found' })
+    }
+
+    if (!invoice.billTo?.email) {
+      return res.status(400).json({ message: 'Client email is required' })
+    }
+
+    const html = generateEmailTemplate(invoice)
+
+    await sendMail({
+      to: invoice.billTo.email,
+      subject: `Invoice ${invoice.invoiceNumber} from ${invoice.from?.name || 'InvoiceApp'}`,
+      html,
+    })
+
+    // Update status to sent
+    await Invoice.findByIdAndUpdate(invoice._id, { status: 'sent' })
+
+    res.json({ success: true, message: 'Invoice sent successfully' })
+  } catch (err) {
+    res.status(500).json({ message: err.message })
+  }
+}
+
+const generateEmailTemplate = (invoice) => {
+  const sym = invoice.currency === 'PKR' ? '₨' :
+              invoice.currency === 'EUR' ? '€' :
+              invoice.currency === 'GBP' ? '£' : '$'
+
+  return `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <style>
+        body { font-family: Arial, sans-serif; background: #f8fafc; margin: 0; padding: 20px; }
+        .container { max-width: 600px; margin: 0 auto; background: white;
+          border-radius: 16px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+        .header { background: ${invoice.brandColor || '#2563eb'};
+          padding: 32px; text-align: center; }
+        .header h1 { color: white; margin: 0; font-size: 28px; }
+        .header p { color: rgba(255,255,255,0.8); margin: 8px 0 0; }
+        .body { padding: 32px; }
+        .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 24px; }
+        .info-block p { margin: 4px 0; font-size: 14px; color: #6b7280; }
+        .info-block strong { color: #1f2937; font-size: 15px; }
+        table { width: 100%; border-collapse: collapse; margin: 24px 0; }
+        th { background: #f9fafb; padding: 10px 12px; text-align: left;
+          font-size: 12px; color: #6b7280; text-transform: uppercase; }
+        td { padding: 12px; border-bottom: 1px solid #f3f4f6;
+          font-size: 14px; color: #374151; }
+        .total-row { font-weight: bold; font-size: 16px; color: #1f2937; }
+        .footer { background: #f9fafb; padding: 24px; text-align: center;
+          font-size: 12px; color: #9ca3af; }
+      </style>
+    </head>
+    <body>
+      <div class="container">
+        <div class="header">
+          <h1>Invoice ${invoice.invoiceNumber}</h1>
+          <p>From ${invoice.from?.name || 'InvoiceApp'}</p>
+        </div>
+        <div class="body">
+          <p style="color:#374151; font-size:15px;">
+            Dear <strong>${invoice.billTo?.name || 'Client'}</strong>,
+          </p>
+          <p style="color:#6b7280; font-size:14px;">
+            Please find your invoice details below.
+          </p>
+
+          <div class="info-grid">
+            <div class="info-block">
+              <strong>Invoice Date</strong>
+              <p>${new Date(invoice.date).toLocaleDateString()}</p>
+            </div>
+            <div class="info-block">
+              <strong>Due Date</strong>
+              <p>${invoice.dueDate ? new Date(invoice.dueDate).toLocaleDateString() : 'N/A'}</p>
+            </div>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th>Description</th>
+                <th>Qty</th>
+                <th>Rate</th>
+                <th>Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${invoice.lineItems.map(item => `
+                <tr>
+                  <td>${item.description || '—'}</td>
+                  <td>${item.quantity}</td>
+                  <td>${sym}${item.rate?.toFixed(2)}</td>
+                  <td>${sym}${(item.rate * item.quantity).toFixed(2)}</td>
+                </tr>
+              `).join('')}
+              <tr class="total-row">
+                <td colspan="3" style="text-align:right; padding-right:16px;">
+                  <strong>Total</strong>
+                </td>
+                <td style="color:${invoice.brandColor || '#2563eb'}">
+                  <strong>${sym}${invoice.total?.toFixed(2)}</strong>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+
+          ${invoice.notes ? `
+            <div style="background:#f9fafb; border-radius:8px; padding:16px; margin-top:16px;">
+              <strong style="font-size:13px; color:#374151;">Notes</strong>
+              <p style="font-size:13px; color:#6b7280; margin:4px 0 0;">${invoice.notes}</p>
+            </div>
+          ` : ''}
+        </div>
+        <div class="footer">
+          <p>Generated by InvoiceApp • Thank you for your business!</p>
+        </div>
+      </div>
+    </body>
+    </html>
+  `
+}
