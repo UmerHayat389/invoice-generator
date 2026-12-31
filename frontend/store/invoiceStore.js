@@ -1,4 +1,4 @@
-﻿import { create } from 'zustand'
+import { create } from 'zustand'
 
 const defaultInvoice = {
   invoiceNumber: 'INV-0001',
@@ -7,7 +7,7 @@ const defaultInvoice = {
   dueDate: '',
   paymentTerms: 'Net 30',
   currency: 'USD',
-  brandColor: '#2563eb',
+  brandColor: '#111111',
 
   from: {
     name: '', email: '', address: '',
