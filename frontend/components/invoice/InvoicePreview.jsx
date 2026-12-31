@@ -3,7 +3,7 @@ import useInvoiceStore from '@/store/invoiceStore'
 import { getCurrencySymbol } from '@/utils/currencies'
 import { formatDate } from '@/utils/formatters'
 
-export default function InvoicePreview({ editable = false, fit = false }) {
+export default function InvoicePreview({ editable = false, hints = false, id }) {
   const { invoice, updateRoot, updateFrom, updateBillTo, updateLineItem, addLineItem, removeLineItem } = useInvoiceStore()
   const sym = getCurrencySymbol(invoice.currency)
 
@@ -20,9 +20,13 @@ export default function InvoicePreview({ editable = false, fit = false }) {
     field(label, value || '', (v) => onChange(parseFloat(v) || 0), { type: 'number', show, className })
   const party = (data, update, keys) => editable
     ? keys.map(([key, label]) => <div key={key} className="text-sm">{field(label, data[key], (v) => update(key, v))}</div>)
-    : <Lines items={keys.map(([key, label, prefix = '']) => data[key] ? prefix + data[key] : fit && hint(label))} />
-  const hint = (text) => <span style={{ color: '#9ca3af' }}>{text}</span>
-  const extras = fit || invoice.taxRate > 0 || invoice.discount > 0 || invoice.shipping > 0
+    : <Lines items={keys.map(([key, label, prefix = '']) => data[key] ? prefix + data[key] : (data === invoice.from ? ['address', 'email'] : ['address']).includes(key) && hint(label))} />
+  // Grey titles for must-have details, never in the PDF
+  const hint = (text) => hints && <span style={{ color: '#9ca3af' }}>{text}</span>
+  // The finished invoice only shows what has been filled in
+  const items = editable || hints ? invoice.lineItems : invoice.lineItems.filter((item) => item.description || item.rate)
+  const hasClient = ['name', 'address', 'email', 'phone', 'mobile', 'fax'].some((key) => invoice.billTo[key])
+  const extras = invoice.taxRate > 0 || invoice.discount > 0 || invoice.shipping > 0
   const contact = [['address', 'Address'], ['email', 'Email'], ['phone', 'Phone']]
   const pickLogo = (e) => {
     const file = e.target.files[0]
@@ -38,12 +42,12 @@ export default function InvoicePreview({ editable = false, fit = false }) {
   return (
     <div>
       <div
-        id={editable || fit ? undefined : 'invoice-preview'}
-        className="bg-white border border-gray-200 overflow-hidden"
-        style={{ minHeight: editable || fit ? undefined : '1123px' }}
+        id={id}
+        className="bg-white border border-gray-200 overflow-hidden flex flex-col"
+        style={{ minHeight: editable ? undefined : '1123px' }}
       >
         {/* Header */}
-        <div className="px-8 py-7 flex justify-between items-start gap-6" style={{ borderTop: `8px solid ${invoice.brandColor}` }}>
+        <div className="px-8 py-10 flex justify-between items-start gap-6" style={{ borderTop: `8px solid ${invoice.brandColor}` }}>
           <div>
             {editable ? (
               <label className="inline-block cursor-pointer mb-2">
@@ -51,8 +55,11 @@ export default function InvoicePreview({ editable = false, fit = false }) {
                 <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={pickLogo} />
               </label>
             ) : logo}
+            {editable && invoice.from.logo && (
+              <button type="button" onClick={() => updateFrom('logo', '')} className="block mb-2 text-xs text-red-600">Remove logo</button>
+            )}
             <div className="text-xl font-bold" style={{ color: '#111827' }}>
-              {field('Your business name', invoice.from.name, (v) => updateFrom('name', v), { show: invoice.from.name || 'Your Business' })}
+              {field('Your business name', invoice.from.name, (v) => updateFrom('name', v), { show: invoice.from.name || hint('Your business name') })}
             </div>
             {party(invoice.from, updateFrom, [...contact, ['businessNo', 'Tax number', 'Tax no. ']])}
           </div>
@@ -68,21 +75,24 @@ export default function InvoicePreview({ editable = false, fit = false }) {
                 ))}
               </div>
             ) : (
-              <Lines items={[`#${invoice.invoiceNumber}`, invoice.date && `Date: ${formatDate(invoice.date)}`, invoice.dueDate ? `Due: ${formatDate(invoice.dueDate)}` : fit && hint('Due date')]} />
+              <Lines items={[invoice.invoiceNumber && `#${invoice.invoiceNumber}`, invoice.date && `Date: ${formatDate(invoice.date)}`, invoice.dueDate ? `Due: ${formatDate(invoice.dueDate)}` : hint('Due date')]} />
             )}
           </div>
         </div>
 
+        {(editable || hints || hasClient) && (
         <div className="mx-8 p-4 rounded-lg" style={{ backgroundColor: invoice.brandColor + '12' }}>
           <p className="text-sm font-semibold mb-1" style={{ color: invoice.brandColor }}>Bill to</p>
           <div className="font-semibold" style={{ color: '#111827' }}>
-            {field('Client name', invoice.billTo.name, (v) => updateBillTo('name', v), { show: invoice.billTo.name || 'Client Name' })}
+            {field('Client name', invoice.billTo.name, (v) => updateBillTo('name', v), { show: invoice.billTo.name || hint('Client name') })}
           </div>
           {party(invoice.billTo, updateBillTo, [...contact, ['mobile', 'Mobile', 'Mobile: '], ['fax', 'Fax', 'Fax: ']])}
         </div>
+        )}
 
         {/* Line Items */}
-        <div className="px-8 py-6">
+        <div className="px-8 py-10">
+          {items.length > 0 && (
           <table className="w-full text-sm">
             <thead>
               <tr style={{ borderBottom: `2px solid ${invoice.brandColor}` }}>
@@ -93,9 +103,9 @@ export default function InvoicePreview({ editable = false, fit = false }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {invoice.lineItems.map((item, index) => (
+              {items.map((item, index) => (
                 <tr key={index}>
-                  <td className="py-3 text-gray-700">{field('Item description', item.description, (v) => updateLineItem(index, 'description', v), { show: item.description || '-' })}</td>
+                  <td className="py-3 text-gray-700">{field('Item description', item.description, (v) => updateLineItem(index, 'description', v), { show: item.description || hint('Item description') })}</td>
                   <td className="py-3 text-right text-gray-600">{number('Price', item.rate, (v) => updateLineItem(index, 'rate', v), `${sym}${(item.rate || 0).toFixed(2)}`)}</td>
                   <td className="py-3 text-right text-gray-600">{number('Qty', item.quantity, (v) => updateLineItem(index, 'quantity', v), item.quantity)}</td>
                   <td className="py-3 text-right font-semibold text-gray-800 whitespace-nowrap">
@@ -106,6 +116,7 @@ export default function InvoicePreview({ editable = false, fit = false }) {
               ))}
             </tbody>
           </table>
+          )}
           {editable && <button type="button" onClick={addLineItem} className="mt-2 text-sm font-semibold text-[#14634a]">+ Add item</button>}
         </div>
 
@@ -126,13 +137,13 @@ export default function InvoicePreview({ editable = false, fit = false }) {
             {extras && (
               <TotalRow label="Subtotal" value={`${sym}${(invoice.subtotal || 0).toFixed(2)}`} />
             )}
-            {(fit || invoice.taxRate > 0) && (
+            {invoice.taxRate > 0 && (
               <TotalRow label={`Tax (${invoice.taxRate}%)`} value={`${sym}${(invoice.taxAmount || 0).toFixed(2)}`} />
             )}
-            {(fit || invoice.discount > 0) && (
+            {invoice.discount > 0 && (
               <TotalRow label="Discount" value={`-${sym}${(invoice.discountAmt || 0).toFixed(2)}`} />
             )}
-            {(fit || invoice.shipping > 0) && (
+            {invoice.shipping > 0 && (
               <TotalRow label="Shipping" value={`${sym}${Number(invoice.shipping).toFixed(2)}`} />
             )}
             <div className="border-t-2 pt-2 flex justify-between items-center"
@@ -145,19 +156,20 @@ export default function InvoicePreview({ editable = false, fit = false }) {
           </div>
         </div>
 
+        <div className="flex-1" />
         {/* Notes */}
-        {(fit || editable || invoice.notes || invoice.terms) && (
+        {(editable || invoice.notes || invoice.terms) && (
           <div className="px-8 pb-8 space-y-3 border-t border-gray-100 pt-4">
-            {(fit || editable || invoice.notes) && (
+            {(editable || invoice.notes) && (
               <div>
                 <p className="text-sm text-gray-500 mb-1">Notes</p>
-                <div className="text-sm text-gray-600">{field('Notes', invoice.notes, (v) => updateRoot('notes', v), { area: true, show: invoice.notes || hint('Notes for your client') })}</div>
+                <div className="text-sm text-gray-600">{field('Notes', invoice.notes, (v) => updateRoot('notes', v), { area: true, show: invoice.notes })}</div>
               </div>
             )}
-            {(fit || editable || invoice.terms) && (
+            {(editable || invoice.terms) && (
               <div>
                 <p className="text-sm text-gray-500 mb-1">Terms</p>
-                <div className="text-sm text-gray-600">{field('Terms', invoice.terms, (v) => updateRoot('terms', v), { area: true, show: invoice.terms || hint('Terms and conditions') })}</div>
+                <div className="text-sm text-gray-600">{field('Terms', invoice.terms, (v) => updateRoot('terms', v), { area: true, show: invoice.terms })}</div>
               </div>
             )}
           </div>
